@@ -398,3 +398,31 @@ function moveEntry(request){
     return {success:true};
   });
 }
+
+/** 拖放一次即定位；依目前雲端清單插入目標前，保留同時新增的其他品項。 */
+function placeEntry(request){
+  const p=request||{};validateActor_(p.actor);
+  const location=validLocation_(p.warehouse,p.location),key=String(p.key||''),beforeKey=p.beforeKey===null?null:String(p.beforeKey||'');
+  return withLock_(function(file){
+    let rows,s,col,item;
+    if(p.kind==='category'){
+      s=requireSheet_(file,STOCK_CONFIG.CATEGORY_SHEET);col=7;
+      rows=categoryRows_(file,p.warehouse,location).map(function(f){return {row:f.row,key:f.name,order:f.order};});
+      item={id:'CATEGORY',warehouse:p.warehouse,location:location,name:key};
+    }else if(p.kind==='product'){
+      s=requireSheet_(file,STOCK_CONFIG.INVENTORY_SHEET);col=15;item=findRow_(s,key).item;
+      if(item.warehouse!==p.warehouse||item.location!==location||item.category!==p.category||item.parentId!==String(p.parentId||''))throw new Error('品項所屬位置已變更，請重新整理後再拖曳');
+      rows=stockRows_(s).filter(function(f){const x=f.item;return x.warehouse===item.warehouse&&x.location===location&&x.category===item.category&&x.parentId===item.parentId;}).map(function(f){return {row:f.row,key:f.item.id,order:f.item.sortOrder};});
+    }else throw new Error('請選擇系列或品項');
+    rows.sort(function(a,b){return a.order-b.order||a.row-b.row;});
+    const at=rows.findIndex(function(f){return f.key===key;});if(at<0)throw new Error('項目已移除，請重新整理');
+    if(beforeKey===key)return {success:true};
+    const moved=rows.splice(at,1)[0],target=beforeKey===null?rows.length:rows.findIndex(function(f){return f.key===beforeKey;});
+    if(target<0)throw new Error('目標項目已變更，請重新整理後再拖曳');
+    rows.splice(target,0,moved);if(at===target)return {success:true};
+    const grid=s.getRange(2,col,s.getLastRow()-1,1).getValues();rows.forEach(function(f,i){grid[f.row-2][0]=(i+1)*10;});
+    s.getRange(2,col,grid.length,1).setValues(grid);
+    log_(file,new Date().toISOString(),p.kind==='category'?'系列排序':'品項排序',item,null,null,0,0,p.actor,'拖曳至第 '+(target+1)+' 位');
+    return {success:true};
+  });
+}
